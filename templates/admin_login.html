@@ -5,15 +5,52 @@
       <h1 class="text-2xl font-semibold text-slate-900">Admin Access</h1>
       <p class="text-sm text-slate-500">Enter the admin token to manage lost and found items.</p>
     </div>
+    {% set remaining = lockout_remaining_seconds or 0 %}
+    <p id="adminLockoutNote" class="text-center text-sm font-medium text-slate-600" data-remaining="{{ remaining }}" {% if remaining <= 0 %}hidden{% endif %}>
+      Too many incorrect attempts. Try again in {{ (remaining // 60) }}m {{ "%02d"|format(remaining % 60) }}s.
+    </p>
     <form method="post" class="space-y-4">
       <input type="hidden" name="next" value="{{ request.args.get('next', '') }}">
       <div class="space-y-2">
         <label for="adminToken" class="block text-sm font-medium text-slate-700">Admin token</label>
-        <input id="adminToken" name="token" type="password" required class="w-full rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-sm font-medium text-slate-700 shadow-sm outline-none transition focus:border-primary-300 focus:ring-4 focus:ring-primary-200/60" autocomplete="off" placeholder="Enter token" />
+        <input id="adminToken" name="token" type="password" required class="w-full rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-sm font-medium text-slate-700 shadow-sm outline-none transition focus:border-primary-300 focus:ring-4 focus:ring-primary-200/60 disabled:cursor-not-allowed disabled:bg-slate-100" autocomplete="off" placeholder="Enter token" {% if remaining > 0 %}disabled{% endif %} />
       </div>
-      <button type="submit" class="w-full rounded-2xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-primary-500/40 transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-200">
+      <button type="submit" class="w-full rounded-2xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white shadow-md shadow-primary-500/40 transition hover:-translate-y-0.5 hover:bg-slate-800 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-200 disabled:cursor-not-allowed disabled:bg-slate-400 disabled:hover:translate-y-0" {% if remaining > 0 %}disabled{% endif %}>
         Sign in
       </button>
     </form>
+
+    <script>
+      (() => {
+        const note = document.getElementById('adminLockoutNote');
+        if (!note) return;
+        let remaining = Number.parseInt(note.dataset.remaining || '0', 10);
+        if (!Number.isFinite(remaining) || remaining <= 0) return;
+
+        const input = document.getElementById('adminToken');
+        const button = document.querySelector('button[type="submit"]');
+
+        const format = (seconds) => {
+          const m = Math.floor(seconds / 60);
+          const s = seconds % 60;
+          return `${m}m ${String(s).padStart(2, '0')}s`;
+        };
+
+        const tick = () => {
+          note.hidden = false;
+          note.textContent = `Too many incorrect attempts. Try again in ${format(remaining)}.`;
+          if (remaining <= 0) {
+            if (input) input.disabled = false;
+            if (button) button.disabled = false;
+            note.hidden = true;
+            return;
+          }
+          remaining -= 1;
+          window.setTimeout(tick, 1000);
+        };
+
+        tick();
+      })();
+    </script>
   </section>
 {% endblock %}

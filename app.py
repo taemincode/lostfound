@@ -24,7 +24,58 @@ MAX_SAVED_IMAGE_SIZE = int(os.environ.get("MAX_SAVED_IMAGE_SIZE", 3 * 1024 * 102
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "dev-admin")
 ADMIN_SESSION_KEY = "is_admin"
 
+ADMIN_LOGIN_MAX_FAILURES = int(os.environ.get("ADMIN_LOGIN_MAX_FAILURES", 5))
+ADMIN_LOGIN_LOCKOUT_SECONDS = int(os.environ.get("ADMIN_LOGIN_LOCKOUT_SECONDS", 5 * 60))
+
+# In-memory tracking for admin login failures.
+# Note: This is per-process; on multi-worker deployments the lockout is best-effort.
+_admin_login_attempts: dict[str, dict[str, object]] = {}
+
 logger = logging.getLogger(__name__)
+
+
+def _utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _get_client_ip() -> str:
+    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.remote_addr or "unknown"
+
+
+def _get_admin_attempt_state(key: str) -> dict[str, object]:
+    state = _admin_login_attempts.get(key)
+    if not isinstance(state, dict):
+        state = {"failures": 0, "locked_until": None, "last_seen": _utcnow()}
+        _admin_login_attempts[key] = state
+
+    now = _utcnow()
+    state["last_seen"] = now
+
+    locked_until = state.get("locked_until")
+    if isinstance(locked_until, dt.datetime) and locked_until <= now:
+        state["failures"] = 0
+        state["locked_until"] = None
+
+    # Best-effort cleanup to keep memory bounded.
+    if len(_admin_login_attempts) > 5000:
+        cutoff = now - dt.timedelta(hours=12)
+        for existing_key, existing_state in list(_admin_login_attempts.items()):
+            last_seen = existing_state.get("last_seen") if isinstance(existing_state, dict) else None
+            if not isinstance(last_seen, dt.datetime) or last_seen < cutoff:
+                _admin_login_attempts.pop(existing_key, None)
+
+    return state
+
+
+def _admin_lockout_remaining_seconds(state: dict[str, object]) -> int:
+    locked_until = state.get("locked_until")
+    if not isinstance(locked_until, dt.datetime):
+        return 0
+    remaining = int((locked_until - _utcnow()).total_seconds())
+    return max(0, remaining)
 
 
 class ImageProcessingError(Exception):
@@ -321,14 +372,34 @@ def item_detail(item_id: int):
 
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
+    state = _get_admin_attempt_state(f"admin_login:{_get_client_ip()}")
+    remaining = _admin_lockout_remaining_seconds(state)
+
+    if remaining > 0:
+        flash(f"Too many incorrect attempts. Try again in {remaining // 60}m {remaining % 60:02d}s.", "error")
+        return render_template("admin_login.html", lockout_remaining_seconds=remaining)
+
     if request.method == "POST":
         token = (request.form.get("token") or "").strip()
         if token == ADMIN_TOKEN:
+            _admin_login_attempts.pop(f"admin_login:{_get_client_ip()}", None)
             session[ADMIN_SESSION_KEY] = True
             flash("Admin access granted.", "success")
             return redirect(get_admin_redirect_target())
+
+        failures = int(state.get("failures") or 0)
+        failures += 1
+        state["failures"] = failures
+        if failures >= ADMIN_LOGIN_MAX_FAILURES:
+            state["failures"] = 0
+            state["locked_until"] = _utcnow() + dt.timedelta(seconds=ADMIN_LOGIN_LOCKOUT_SECONDS)
+            remaining = _admin_lockout_remaining_seconds(state)
+            flash(f"Too many incorrect attempts. Try again in {remaining // 60}m {remaining % 60:02d}s.", "error")
+            return render_template("admin_login.html", lockout_remaining_seconds=remaining)
+
         flash("Invalid admin token.", "error")
-    return render_template("admin_login.html")
+
+    return render_template("admin_login.html", lockout_remaining_seconds=0)
 
 
 @app.route("/admin/logout", methods=["POST"])

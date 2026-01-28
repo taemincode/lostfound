@@ -22,4 +22,4 @@ Created by **Taemin Park (MYP 4)** for Service as Action.
 
 ## Acknowledgments
 This project was developed with the help of **Codex**, an AI assistant.  
-Special thanks to **Mrs. Sylwia** for her guidance and support.
+Special thanks to **Mrs. Sylwia** for her support.

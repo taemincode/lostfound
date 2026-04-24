@@ -101,6 +101,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // 3 MB
   const MAX_IMAGE_DIMENSION = 1600;
   const COMPRESSIBLE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+  const IMAGE_TYPE_BY_EXTENSION = {
+    gif: 'image/gif',
+    heic: 'image/heic',
+    heif: 'image/heif',
+    jpeg: 'image/jpeg',
+    jpg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+  };
 
   const fileInput = document.getElementById('image');
   const previewWrapper = document.getElementById('imagePreviewContainer');
@@ -114,6 +123,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentFileToken = 0;
     let isProcessingImage = false;
     let allowOversizedSubmission = false;
+    let pendingUploadFile = null;
 
     const formatBytes = (bytes) => {
       if (!bytes || bytes <= 0) return '0 B';
@@ -135,10 +145,26 @@ document.addEventListener('DOMContentLoaded', () => {
       previewImage.removeAttribute('src');
       previewWrapper.hidden = true;
       allowOversizedSubmission = false;
+      pendingUploadFile = null;
       if (sizeNote) {
         sizeNote.hidden = true;
         sizeNote.textContent = '';
       }
+    };
+
+    const inferImageMimeType = (file) => {
+      const directType = (file?.type || '').toLowerCase().trim();
+      if (directType.startsWith('image/')) {
+        return directType;
+      }
+
+      const name = (file?.name || '').toLowerCase();
+      const match = name.match(/\.([a-z0-9]+)$/);
+      if (!match) {
+        return '';
+      }
+
+      return IMAGE_TYPE_BY_EXTENSION[match[1]] || '';
     };
 
     const setPreview = (file, meta) => {
@@ -239,7 +265,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const prepareImageForUpload = async (file) => {
       const originalSize = file.size;
-      const lowerType = (file.type || '').toLowerCase();
+      const lowerType = inferImageMimeType(file);
       if (!lowerType.startsWith('image/')) {
         return { file, wasCompressed: false, originalSize, finalSize: originalSize, allowOversized: false };
       }
@@ -356,6 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const token = currentFileToken;
       isProcessingImage = true;
       allowOversizedSubmission = false;
+      pendingUploadFile = null;
       if (submitButton) {
         submitButton.setAttribute('disabled', 'disabled');
         submitButton.setAttribute('data-loading', 'processing-image');
@@ -363,12 +390,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         const file = fileInput.files?.[0];
-        if (!file || !file.type.startsWith('image/')) {
+        if (!file || !inferImageMimeType(file).startsWith('image/')) {
           clearPreview();
           return;
         }
 
-        const originalIsOversized = file.size > MAX_IMAGE_BYTES;
         const prepared = await prepareImageForUpload(file);
         if (token !== currentFileToken) {
           return;
@@ -377,17 +403,16 @@ document.addEventListener('DOMContentLoaded', () => {
         let assigned = false;
         if (prepared.wasCompressed) {
           assigned = assignFileToInput(prepared.file);
+          if (!assigned) {
+            pendingUploadFile = prepared.file;
+          }
         }
 
         if (prepared.allowOversized) {
           allowOversizedSubmission = true;
         }
-        if (!allowOversizedSubmission && prepared.wasCompressed && originalIsOversized && !assigned) {
-          allowOversizedSubmission = true;
-        }
-
-        const finalFile = assigned ? fileInput.files?.[0] ?? prepared.file : file;
-        const meta = assigned
+        const finalFile = pendingUploadFile || (assigned ? fileInput.files?.[0] : file) || prepared.file;
+        const meta = (assigned || pendingUploadFile)
           ? prepared
           : { wasCompressed: false, originalSize: finalFile.size, finalSize: finalFile.size };
 
@@ -432,14 +457,15 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault();
         return;
       }
-      const file = fileInput.files?.[0];
+      const file = pendingUploadFile || fileInput.files?.[0];
       if (!file) return;
       if (file.size > MAX_IMAGE_BYTES && !allowOversizedSubmission) {
         event.preventDefault();
         alert('Please choose a photo under 3 MB so we can process it quickly.');
         return;
       }
-      if (!shouldUseAjaxSubmissions || event.defaultPrevented) {
+      const shouldSubmitWithAjax = supportsAjaxSubmissions && (shouldUseAjaxSubmissions || Boolean(pendingUploadFile));
+      if (!shouldSubmitWithAjax || event.defaultPrevented) {
         return;
       }
       event.preventDefault();
@@ -447,6 +473,9 @@ document.addEventListener('DOMContentLoaded', () => {
       submitButton?.setAttribute('data-loading', 'submitting');
       try {
         const formData = new FormData(reportForm);
+        if (pendingUploadFile) {
+          formData.set('image', pendingUploadFile, pendingUploadFile.name);
+        }
         const response = await fetch(reportForm.action, {
           method: 'POST',
           body: formData,

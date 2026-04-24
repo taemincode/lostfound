@@ -19,7 +19,7 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, "static", "uploads")
 ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "GIF", "WEBP", "HEIC", "HEIF"}
 
 register_heif_opener()
-MAX_UPLOAD_SIZE = int(os.environ.get("MAX_UPLOAD_SIZE", 6 * 1024 * 1024))
+MAX_UPLOAD_SIZE = int(os.environ.get("MAX_UPLOAD_SIZE", 20 * 1024 * 1024))
 MAX_SAVED_IMAGE_SIZE = int(os.environ.get("MAX_SAVED_IMAGE_SIZE", 3 * 1024 * 1024))
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "dev-admin")
 ADMIN_SESSION_KEY = "is_admin"
@@ -294,9 +294,6 @@ def report():
         if not image_file or not image_file.filename:
             return respond_form_error("Image file is required.", redirect_to="report")
 
-        if image_file.mimetype and not image_file.mimetype.lower().startswith("image/"):
-            return respond_form_error("Unsupported file type. Please upload a photo.", redirect_to="report")
-
         if not date_found:
             date_found = dt.date.today().isoformat()
 
@@ -504,7 +501,12 @@ def page_not_found(e):
 @app.errorhandler(413)
 def too_large(e):
     max_mb = MAX_UPLOAD_SIZE // (1024 * 1024)
-    flash(f"Image too large. Please keep uploads under {max_mb}MB. We automatically shrink photos to about 3MB.", "error")
+    message = f"Image too large. Please keep uploads under {max_mb}MB. We automatically shrink photos to about 3MB."
+    if wants_json_response():
+        response = jsonify({"success": False, "message": message, "category": "error"})
+        response.status_code = 413
+        return response
+    flash(message, "error")
     return redirect(url_for("report"))
 
 

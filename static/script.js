@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
   const userAgent = navigator.userAgent || '';
   const isIOSDevice = /\b(iPad|iPhone|iPod)\b/.test(userAgent);
+  const isAndroidDevice = /\bAndroid\b/i.test(userAgent);
   const isGoogleApp = /\bGSA\b/i.test(userAgent);
   const supportsAjaxSubmissions = typeof window.fetch === 'function' && typeof window.FormData === 'function';
   const shouldUseAjaxSubmissions = isIOSDevice && isGoogleApp && supportsAjaxSubmissions;
@@ -99,6 +100,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // 3 MB
+  const MAX_DIRECT_UPLOAD_BYTES = 20 * 1024 * 1024; // Matches Flask's default upload cap.
   const MAX_IMAGE_DIMENSION = 1600;
   const COMPRESSIBLE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
   const IMAGE_TYPE_BY_EXTENSION = {
@@ -179,6 +181,16 @@ document.addEventListener('DOMContentLoaded', () => {
         sizeNote.textContent = wasCompressed && originalSize
           ? `${finalText} (down from ${formatBytes(originalSize)})`
           : finalText;
+        sizeNote.hidden = false;
+      }
+    };
+
+    const setDirectUploadState = (file) => {
+      revokePreviewUrl();
+      previewImage.removeAttribute('src');
+      previewWrapper.hidden = true;
+      if (sizeNote) {
+        sizeNote.textContent = `Selected photo size: ${formatBytes(file.size)}`;
         sizeNote.hidden = false;
       }
     };
@@ -390,8 +402,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
       try {
         const file = fileInput.files?.[0];
-        if (!file || !inferImageMimeType(file).startsWith('image/')) {
+        const imageType = inferImageMimeType(file);
+        if (!file || !imageType.startsWith('image/')) {
           clearPreview();
+          return;
+        }
+
+        if (isAndroidDevice) {
+          allowOversizedSubmission = file.size > MAX_IMAGE_BYTES && file.size <= MAX_DIRECT_UPLOAD_BYTES;
+          setDirectUploadState(file);
           return;
         }
 
@@ -459,7 +478,12 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       const file = pendingUploadFile || fileInput.files?.[0];
       if (!file) return;
-      if (file.size > MAX_IMAGE_BYTES && !allowOversizedSubmission) {
+      if (file.size > MAX_DIRECT_UPLOAD_BYTES) {
+        event.preventDefault();
+        alert(`Please choose a photo under ${formatBytes(MAX_DIRECT_UPLOAD_BYTES)}.`);
+        return;
+      }
+      if (!isAndroidDevice && file.size > MAX_IMAGE_BYTES && !allowOversizedSubmission) {
         event.preventDefault();
         alert('Please choose a photo under 3 MB so we can process it quickly.');
         return;
